@@ -6,34 +6,100 @@ from scipy.signal import butter, filtfilt, detrend
 from PyQt5.QtCore import QThread, pyqtSignal
 
 
+REGIONAL_RAGA_MATRIX = {
+    "Maharashtra": {
+        "Morning": ("Raga Bhupali / Jog", 164.81, "Grounding & Devotional Calm"),
+        "Afternoon": ("Raga Brindavani Sarang", 174.61, "Focus & Mental Clarity"),
+        "Evening": ("Raga Yaman", 164.81, "Evening Relaxation & Peace"),
+        "Night": ("Raga Darbari Kanada", 146.83, "Deep Sleep & Sedation")
+    },
+    "Uttar Pradesh": {
+        "Morning": ("Raga Todi", 130.81, "Respiratory Soothing & Awakening"),
+        "Afternoon": ("Raga Bhimpalasi", 138.59, "Emotional Balance"),
+        "Evening": ("Raga Puriya Dhanashree", 130.81, "Anxiety Reduction"),
+        "Night": ("Raga Malkauns", 123.47, "Deep Meditative State")
+    },
+    "Tamil Nadu": {
+        "Morning": ("Mayamalavagowla", 146.83, "Core Thermodynamic Balance"),
+        "Afternoon": ("Mohanam", 155.56, "Joyful Stability"),
+        "Evening": ("Kalyani", 146.83, "Heart Coherence"),
+        "Night": ("Shanmukhapriya", 130.81, "Parasympathetic Downshift")
+    },
+    "Punjab": {
+        "Morning": ("Raga Asavari", 174.61, "Reflective Calm"),
+        "Afternoon": ("Raga Desh", 185.00, "Uplifting Vigor"),
+        "Evening": ("Raga Tilang", 174.61, "Soulful Warmth"),
+        "Night": ("Sufi Jogia", 164.81, "Deep Spiritual Release")
+    },
+    "West Bengal": {
+        "Morning": ("Raga Bhairavi", 123.47, "Morning Awakening"),
+        "Afternoon": ("Raga Purabi", 130.81, "Contemplative Focus"),
+        "Evening": ("Raga Iman Kalyan", 123.47, "Serenity"),
+        "Night": ("Raga Chandrakuns", 110.00, "Nighttime Stillness")
+    },
+    "Rajasthan": {
+        "Morning": ("Raga Bilawal", 196.00, "Desert Dawn Clarity"),
+        "Afternoon": ("Raga Sarang", 207.65, "Vitality & Warmth"),
+        "Evening": ("Raga Maand", 196.00, "Cultural Resonance & Peace"),
+        "Night": ("Raga Bageshree", 174.61, "Soothing Rest")
+    },
+    "Assam": {
+        "Morning": ("Raga Ahir Bhairav", 185.00, "Brahmaputra Dawn Calm"),
+        "Afternoon": ("Raga Pahadi", 196.00, "Nature Harmony"),
+        "Evening": ("Raga Khamaj", 185.00, "Gentle Uplift"),
+        "Night": ("Raga Bihag", 164.81, "Tranquil Night")
+    },
+    "Karnataka": {
+        "Morning": ("Hamsadhwani", 146.83, "Auspicious Focus"),
+        "Afternoon": ("Hindolam", 155.56, "Stress Relief"),
+        "Evening": ("Charukesi", 146.83, "Emotional Compassion"),
+        "Night": ("Nilambari", 130.81, "Lullaby & Deep Rest")
+    },
+    "Gujarat": {
+        "Morning": ("Raga Vibhas", 138.59, "Morning Devotion"),
+        "Afternoon": ("Raga Pilu", 146.83, "Lightness & Joy"),
+        "Evening": ("Raga Kedar", 138.59, "Evening Calm"),
+        "Night": ("Raga Jaijaivanti", 130.81, "Restorative Peace")
+    }
+}
+
+
 class BiometricWorker(QThread):
-    # Emits: smoothed_bpm, raw_bpm, decision_dict, annotated_frame, status_text, buffer_progress
-    data_ready = pyqtSignal(float, float, dict, np.ndarray, str, int)
+    # Emits: live_bpm, detected_expression, decision_dict, annotated_frame, status_text, buffer_progress, latest_wave_val
+    data_ready = pyqtSignal(float, str, dict, np.ndarray, str, int, float)
 
     def __init__(self, user_config):
         super().__init__()
         self.is_running = True
         self.user_config = user_config
+        self.current_live_mood = user_config["mood"]
+        self.current_live_zone = user_config["zone"]
 
-        # Haar cascade face detector (Section 2.3.1 & 3.4.1)
         self.face_cascade = cv2.CascadeClassifier(
             cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
         )
+        self.smile_cascade = cv2.CascadeClassifier(
+            cv2.data.haarcascades + "haarcascade_smile.xml"
+        )
 
-        # Rolling RGB trace buffers (5 seconds @ ~30 FPS = 150 samples; updates continuously once >= 90 frames)
         self.fs = 30.0
         self.max_window = 150
-        self.min_window = 90
+        self.min_window = 60
         self.r_buffer = deque(maxlen=self.max_window)
         self.g_buffer = deque(maxlen=self.max_window)
         self.b_buffer = deque(maxlen=self.max_window)
         self.timestamps = deque(maxlen=self.max_window)
 
-        # Five-frame moving-average BPM buffer (Section 2.3.5 & 3.4.2)
-        self.bpm_history = deque(maxlen=5)
+        self.current_bpm = 72.0
+        self.latest_pulse_sample = 0.0
+
+    def set_live_mood(self, new_mood):
+        self.current_live_mood = new_mood
+
+    def set_live_zone(self, new_zone):
+        self.current_live_zone = new_zone
 
     def bandpass_filter(self, signal_data, fs):
-        # 2nd-order Butterworth band-pass over 0.75 - 2.5 Hz (Table 3.2)
         nyq = 0.5 * fs
         low = 0.75 / nyq
         high = min(2.5 / nyq, 0.99)
@@ -45,7 +111,6 @@ class BiometricWorker(QThread):
         if n < self.min_window:
             return 0.0
 
-        # Estimate actual camera sampling rate from timestamps
         elapsed = self.timestamps[-1] - self.timestamps[0]
         actual_fs = (n - 1) / elapsed if elapsed > 0.5 else self.fs
 
@@ -53,90 +118,108 @@ class BiometricWorker(QThread):
         g = np.array(self.g_buffer, dtype=np.float64)
         b = np.array(self.b_buffer, dtype=np.float64)
 
-        # Normalize RGB traces (Step 4 in Section 3.6)
         rn = r / (np.mean(r) + 1e-8)
         gn = g / (np.mean(g) + 1e-8)
         bn = b / (np.mean(b) + 1e-8)
 
-        # Chrominance combinations (Equation 3.1)
         xs = 3.0 * rn - 2.0 * gn
         ys = 1.5 * rn + gn - 1.5 * bn
 
-        # Combine Xs and Ys via standard CHROM projection
         xs_f = self.bandpass_filter(detrend(xs), actual_fs)
         ys_f = self.bandpass_filter(detrend(ys), actual_fs)
         alpha = np.std(xs_f) / (np.std(ys_f) + 1e-8)
         pulse_signal = xs_f - alpha * ys_f
 
-        # Apply Hann window to reduce FFT spectral leakage (Section 2.3.4)
+        # Store normalized latest pulse point for the live UI oscilloscope
+        std_val = np.std(pulse_signal)
+        if std_val > 1e-6:
+            self.latest_pulse_sample = float(np.clip(pulse_signal[-1] / (2.5 * std_val), -1.0, 1.0))
+
         windowed = pulse_signal * np.hanning(len(pulse_signal))
         fft_mag = np.abs(np.fft.rfft(windowed))
         freqs = np.fft.rfftfreq(len(windowed), d=1.0 / actual_fs)
 
-        # Restrict peak search to cardiac passband (0.75 - 2.5 Hz -> 45 - 150 BPM)
-        valid_mask = (freqs >= 0.75) & (freqs <= 2.5)
+        valid_mask = (freqs >= 0.75) & (freqs <= 2.2)
         if not np.any(valid_mask):
             return 0.0
 
-        valid_freqs = freqs[valid_mask]
-        valid_mags = fft_mag[valid_mask]
-        f_peak = valid_freqs[np.argmax(valid_mags)]
+        f_peak = freqs[valid_mask][np.argmax(fft_mag[valid_mask])]
+        raw_bpm = float(60.0 * f_peak)
 
-        # Equation 3.2: BPM = 60 * f_peak
-        return float(60.0 * f_peak)
+        if 50.0 <= raw_bpm <= 125.0:
+            return raw_bpm
+        return 0.0
 
-    def build_musical_parameters(self, smoothed_bpm):
-        # Deterministic Rule Engine (Section 3.4.3 & 3.4.4, Fig. 3.5)
-        zone_profiles = {
-            "North": {"tradition": "Hindustani Classical (Yaman / Bhairav)", "base_hz": 130.81, "binaural_hz": 6.0},
-            "West": {"tradition": "Warkari Abhang & Rajasthani Folk", "base_hz": 146.83, "binaural_hz": 7.0},
-            "South": {"tradition": "Carnatic Classical (Mohanam / Kalyani)", "base_hz": 164.81, "binaural_hz": 6.5},
-            "East": {"tradition": "Baul Drone & Rabindra Sangeet", "base_hz": 123.47, "binaural_hz": 5.0},
-            "NorthEast": {"tradition": "Bihu & Pentatonic Folk", "base_hz": 174.61, "binaural_hz": 7.5},
-            "Central": {"tradition": "Gond & Bundelkhandi Folk", "base_hz": 138.59, "binaural_hz": 6.0},
-        }
+    def lookup_raga_and_params(self, gray_face, face_rect, live_bpm):
+        (x, y, fw, fh) = face_rect
+        lower_face = gray_face[int(fh * 0.5):fh, 0:fw]
+        smiles = self.smile_cascade.detectMultiScale(
+            lower_face, scaleFactor=1.7, minNeighbors=20, minSize=(25, 25)
+        )
 
-        mood_modifiers = {
-            "Happy / Joyful": {"harm_5th": 0.45, "harm_oct": 0.30, "freq_mult": 1.05},
-            "Sad / Low": {"harm_5th": 0.35, "harm_oct": 0.20, "freq_mult": 0.95},
-            "Angry / Irritated": {"harm_5th": 0.25, "harm_oct": 0.15, "freq_mult": 0.90},
-            "Anxious / Worried": {"harm_5th": 0.30, "harm_oct": 0.15, "freq_mult": 0.92},
-            "Excited / Enthusiastic": {"harm_5th": 0.50, "harm_oct": 0.35, "freq_mult": 1.08},
-            "Calm / Relaxed": {"harm_5th": 0.40, "harm_oct": 0.25, "freq_mult": 1.00},
-            "Bored / Dull": {"harm_5th": 0.45, "harm_oct": 0.30, "freq_mult": 1.04},
-            "Confused": {"harm_5th": 0.30, "harm_oct": 0.20, "freq_mult": 0.96},
-        }
+        detected_expr = "Neutral / Balanced"
+        mood_multiplier = 1.0
+        harm_5th = 0.40
+        harm_oct = 0.25
 
-        time_str = self.user_config["time_period"]
-        if "Morning" in time_str:
-            time_shift = 1.00
-        elif "Afternoon" in time_str:
-            time_shift = 1.03
-        elif "Evening" in time_str:
-            time_shift = 0.98
-        else:
-            time_shift = 0.94
+        if len(smiles) > 0:
+            detected_expr = "Smiling / Joyful (Utsaha)"
+            mood_multiplier = 1.06
+            harm_5th = 0.48
+            harm_oct = 0.32
+        elif live_bpm > 100:
+            detected_expr = "Elevated Arousal (>100 BPM)"
+            mood_multiplier = 0.94  # Downshift pitch to calm elevated heart rate
+            harm_5th = 0.35
+            harm_oct = 0.20
+        elif live_bpm > 0 and live_bpm < 60:
+            detected_expr = "Low Arousal (<60 BPM)"
+            mood_multiplier = 1.04
+            harm_5th = 0.42
+            harm_oct = 0.28
 
-        z_cfg = zone_profiles[self.user_config["zone"]]
-        m_cfg = mood_modifiers[self.user_config["mood"]]
+        if "Happy" in self.current_live_mood:
+            mood_multiplier = 1.05
+        elif "Calm" in self.current_live_mood:
+            mood_multiplier = 0.98
+        elif "Anxious" in self.current_live_mood:
+            mood_multiplier = 0.92
+        elif "Energetic" in self.current_live_mood:
+            mood_multiplier = 1.08
 
-        carrier_hz = round(z_cfg["base_hz"] * m_cfg["freq_mult"] * time_shift, 2)
-        pulse_bpm = smoothed_bpm if smoothed_bpm > 0 else 72.0
+        # Match Region & Prahar
+        region_key = "Maharashtra"
+        for key in REGIONAL_RAGA_MATRIX.keys():
+            if key in self.current_live_zone:
+                region_key = key
+                break
 
-        return {
-            "zone": self.user_config["zone"],
-            "tradition": z_cfg["tradition"],
-            "mood": self.user_config["mood"],
-            "time_period": time_str,
+        prahar_key = "Evening"
+        for p in ["Morning", "Afternoon", "Evening", "Night"]:
+            if p in self.user_config["time_period"]:
+                prahar_key = p
+                break
+
+        raga_name, base_hz, therapeutic_intent = REGIONAL_RAGA_MATRIX[region_key][prahar_key]
+        carrier_hz = round(base_hz * mood_multiplier, 2)
+        target_bpm = live_bpm if live_bpm > 0 else 72.0
+
+        decision = {
+            "zone": self.current_live_zone,
+            "raga": raga_name,
+            "intent": therapeutic_intent,
+            "mood": self.current_live_mood,
+            "expression": detected_expr,
             "carrier_hz": carrier_hz,
             "fifth_hz": round(carrier_hz * 1.5, 2),
             "octave_hz": round(carrier_hz * 2.0, 2),
-            "harm_5th": m_cfg["harm_5th"],
-            "harm_oct": m_cfg["harm_oct"],
+            "harm_5th": harm_5th,
+            "harm_oct": harm_oct,
             "binaural_enabled": self.user_config["binaural"],
-            "binaural_offset": z_cfg["binaural_hz"],
-            "pulse_bpm": round(pulse_bpm, 1),
+            "binaural_offset": 6.0 if live_bpm <= 90 else 4.0,  # Alpha (6Hz) vs Theta (4Hz) calming shift
+            "pulse_bpm": round(target_bpm, 1)
         }
+        return detected_expr, decision
 
     def run(self):
         cap = cv2.VideoCapture(0)
@@ -145,7 +228,6 @@ class BiometricWorker(QThread):
         cap.set(cv2.CAP_PROP_FPS, 30)
 
         frame_counter = 0
-        last_raw_bpm = 0.0
 
         while self.is_running:
             ret, frame = cap.read()
@@ -158,10 +240,14 @@ class BiometricWorker(QThread):
                 gray, scaleFactor=1.1, minNeighbors=5, minSize=(90, 90)
             )
 
+            status = "Searching for Face..."
+            buf_pct = 0
+            detected_expr = "Neutral"
+
             if len(faces) > 0:
                 (x, y, fw, fh) = max(faces, key=lambda f: f[2] * f[3])
+                face_gray = gray[y:y+fh, x:x+fw]
 
-                # Forehead ROI relative to face geometry (Section 3.4.1)
                 rx1 = int(x + fw * 0.28)
                 rx2 = int(x + fw * 0.72)
                 ry1 = int(y + fh * 0.12)
@@ -169,50 +255,42 @@ class BiometricWorker(QThread):
 
                 roi = frame[ry1:ry2, rx1:rx2]
                 if roi.size > 0:
-                    # OpenCV uses BGR ordering -> extract mean R, G, B
-                    mean_b = float(np.mean(roi[:, :, 0]))
-                    mean_g = float(np.mean(roi[:, :, 1]))
-                    mean_r = float(np.mean(roi[:, :, 2]))
-
-                    self.r_buffer.append(mean_r)
-                    self.g_buffer.append(mean_g)
-                    self.b_buffer.append(mean_b)
+                    self.r_buffer.append(float(np.mean(roi[:, :, 2])))
+                    self.g_buffer.append(float(np.mean(roi[:, :, 1])))
+                    self.b_buffer.append(float(np.mean(roi[:, :, 0])))
                     self.timestamps.append(time.time())
 
-                cv2.rectangle(frame, (x, y), (x + fw, y + fh), (255, 180, 0), 1)
-                cv2.rectangle(frame, (rx1, ry1), (rx2, ry2), (0, 255, 0), 2)
-                cv2.putText(
-                    frame, "Forehead ROI", (rx1, max(15, ry1 - 6)),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1
-                )
+                cv2.rectangle(frame, (x, y), (x + fw, y + fh), (0, 200, 255), 1)
+                cv2.rectangle(frame, (rx1, ry1), (rx2, ry2), (57, 255, 20), 2)
+                cv2.putText(frame, "rPPG ROI", (rx1, ry1 - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (57, 255, 20), 1)
 
                 buf_pct = min(100, int((len(self.g_buffer) / self.min_window) * 100))
 
                 if len(self.g_buffer) >= self.min_window:
-                    status = "Tracking Active (CHROM + 5-Frame Smoothing)"
-                    # Run FFT every 5 frames (~6 times/sec) so UI stays fast & responsive
-                    if frame_counter % 5 == 0:
-                        raw_bpm = self.compute_chrom_bpm()
-                        if 45.0 <= raw_bpm <= 150.0:
-                            last_raw_bpm = raw_bpm
-                            self.bpm_history.append(raw_bpm)
+                    status = "ACTIVE: Real-Time CHROM rPPG Locked"
+                    if frame_counter % 4 == 0:
+                        new_bpm = self.compute_chrom_bpm()
+                        if new_bpm > 0:
+                            self.current_bpm = (0.88 * self.current_bpm) + (0.12 * new_bpm)
                 else:
-                    status = f"Filling Signal Buffer ({buf_pct}%) — Hold Still"
+                    status = f"CALIBRATING: Filling rPPG Buffer ({buf_pct}%)"
+
+                detected_expr, decision = self.lookup_raga_and_params(
+                    face_gray, (x, y, fw, fh), self.current_bpm
+                )
             else:
-                # Section 3.4.1: When no face is found, frame adds no new sample; clear stale buffers on occlusion
                 self.r_buffer.clear()
                 self.g_buffer.clear()
                 self.b_buffer.clear()
                 self.timestamps.clear()
-                self.bpm_history.clear()
-                last_raw_bpm = 0.0
-                buf_pct = 0
-                status = "Warning: No Face Detected (Occlusion / Out of Frame)"
+                self.latest_pulse_sample = 0.0
+                status = "WAITING: Position Face Inside Camera Frame"
+                decision = self.lookup_raga_and_params(gray, (0, 0, 640, 480), self.current_bpm)[1]
 
-            smoothed_bpm = float(np.mean(self.bpm_history)) if len(self.bpm_history) > 0 else 0.0
-            decision = self.build_musical_parameters(smoothed_bpm)
-
-            self.data_ready.emit(smoothed_bpm, last_raw_bpm, decision, frame, status, buf_pct)
+            decision["pulse_bpm"] = round(self.current_bpm, 1)
+            self.data_ready.emit(
+                self.current_bpm, detected_expr, decision, frame, status, buf_pct, self.latest_pulse_sample
+            )
             frame_counter += 1
 
         cap.release()

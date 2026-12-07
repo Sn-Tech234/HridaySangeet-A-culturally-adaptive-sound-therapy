@@ -3,92 +3,97 @@ from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QLabel, QComboBox, QPushButton, QFormLayout, QCheckBox
 )
 
-
 class StartupConfigDialog(QDialog):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("HridaySangeet — Context & Cultural Configuration")
-        self.setFixedSize(480, 340)
-        self.setStyleSheet("background-color: #F8F9F9; font-family: Arial;")
+        self.setWindowTitle("HridaySangeet — Cultural & Prahar Configuration")
+        self.setFixedSize(540, 410)
+        self.setStyleSheet("""
+            QDialog { background-color: #121417; color: #E0E6ED; font-family: 'Segoe UI', Arial; }
+            QLabel { color: #E0E6ED; font-size: 13px; }
+            QComboBox {
+                background-color: #1E2229; color: #39FF14; border: 1px solid #343A46;
+                padding: 6px; border-radius: 4px; font-weight: bold;
+            }
+            QCheckBox { color: #E0E6ED; font-size: 13px; }
+        """)
         self.user_config = {}
         self.init_ui()
 
     def get_default_time_period(self):
         hour = datetime.datetime.now().hour
         if 5 <= hour < 12:
-            return "Morning (Pratah — 05:00 to 12:00)"
+            return "Morning (Pratah Prahar)"
         elif 12 <= hour < 17:
-            return "Afternoon (Madhyahna — 12:00 to 17:00)"
+            return "Afternoon (Madhyahna Prahar)"
         elif 17 <= hour < 21:
-            return "Evening (Sandhya — 17:00 to 21:00)"
+            return "Evening (Sandhya Prahar)"
         else:
-            return "Night (Ratri — 21:00 to 05:00)"
+            return "Night (Ratri Prahar)"
 
     def init_ui(self):
         layout = QVBoxLayout()
+        layout.setSpacing(14)
 
-        title = QLabel("HridaySangeet: Context & Cultural Layer")
-        title.setStyleSheet("font-size: 15px; font-weight: bold; color: #2C3E50;")
+        title = QLabel("HRIDAYSANGEET")
+        title.setStyleSheet("font-size: 22px; font-weight: bold; color: #39FF14; letter-spacing: 2px;")
         layout.addWidget(title)
 
-        subtitle = QLabel("8-State Mood • 6-Zone Pan-Indian Hierarchy • Time Context")
-        subtitle.setStyleSheet("font-size: 11px; color: #7F8C8D; margin-bottom: 8px;")
+        subtitle = QLabel("Closed-Loop rPPG Biometric & Pan-Indian Raga Sound Therapy System")
+        subtitle.setStyleSheet("font-size: 12px; color: #8B949E; margin-bottom: 6px;")
         layout.addWidget(subtitle)
 
         form = QFormLayout()
+        form.setSpacing(12)
 
-        # 8-State Mood Taxonomy (Table 3.3)
-        self.mood_combo = QComboBox()
-        self.mood_combo.addItems([
-            "Happy / Joyful",
-            "Sad / Low",
-            "Angry / Irritated",
-            "Anxious / Worried",
-            "Excited / Enthusiastic",
-            "Calm / Relaxed",
-            "Bored / Dull",
-            "Confused"
-        ])
-        form.addRow(QLabel("Mood State (8):"), self.mood_combo)
-
-        # 6-Zone Pan-Indian Cultural Hierarchy (Table 3.3)
         self.zone_combo = QComboBox()
         self.zone_combo.addItems([
-            "North",
-            "West",
-            "South",
-            "East",
-            "NorthEast",
-            "Central"
+            "Maharashtra (Warkari Abhang & Natya Sangeet)",
+            "Uttar Pradesh (Hindustani Classical & Banaras Gharana)",
+            "Tamil Nadu & Kerala (Carnatic Classical & Temple Melodies)",
+            "Punjab (Sufi Kalaam & Folk Dhols)",
+            "West Bengal (Baul Drone & Rabindra Sangeet)",
+            "Rajasthan (Manganiyar Folk & Desert Sarangi)",
+            "Assam (Bihu Folk & Bamboo Flute Harmony)",
+            "Karnataka & Andhra (Carnatic Veena & Classical Ragas)",
+            "Gujarat (Garba Dandiya & Sugam Sangeet)"
         ])
-        form.addRow(QLabel("Cultural Zone (6):"), self.zone_combo)
+        form.addRow(QLabel("Regional Tradition:"), self.zone_combo)
 
-        # Time Context (Section 3.3.1 & 3.6)
         self.time_combo = QComboBox()
-        periods = [
-            "Morning (Pratah — 05:00 to 12:00)",
-            "Afternoon (Madhyahna — 12:00 to 17:00)",
-            "Evening (Sandhya — 17:00 to 21:00)",
-            "Night (Ratri — 21:00 to 05:00)"
-        ]
-        self.time_combo.addItems(periods)
+        self.time_combo.addItems([
+            "Morning (Pratah Prahar)",
+            "Afternoon (Madhyahna Prahar)",
+            "Evening (Sandhya Prahar)",
+            "Night (Ratri Prahar)"
+        ])
         self.time_combo.setCurrentText(self.get_default_time_period())
-        form.addRow(QLabel("Time Context:"), self.time_combo)
+        form.addRow(QLabel("Time-of-Day (Prahar):"), self.time_combo)
 
-        # Optional Binaural Component (Table 3.4)
-        self.binaural_check = QCheckBox("Enable Binaural Beat Modulation (Stereo Headphones)")
+        self.mood_combo = QComboBox()
+        self.mood_combo.addItems([
+            "Calm / Relaxed (Shanta)",
+            "Happy / Joyful (Utsaha)",
+            "Focused / Meditative (Dhyana)",
+            "Anxious / Stressed (Chinta)",
+            "Sad / Melancholic (Karuna)",
+            "Energetic / Active (Tejas)"
+        ])
+        form.addRow(QLabel("Initial Mental State:"), self.mood_combo)
+
+        self.binaural_check = QCheckBox("Enable Stereo Binaural Entrainment (Headphones Recommended)")
         self.binaural_check.setChecked(True)
-        form.addRow(QLabel("Audio Option:"), self.binaural_check)
+        form.addRow(QLabel("Spatial Audio DSP:"), self.binaural_check)
 
         layout.addLayout(form)
 
-        start_btn = QPushButton("Launch Real-Time Pipeline")
+        start_btn = QPushButton("INITIALIZE LIVE BIOMETRIC & RAGA ENGINE")
         start_btn.setStyleSheet("""
             QPushButton {
-                background-color: #27AE60; color: white; font-weight: bold;
-                font-size: 13px; padding: 10px; border-radius: 5px; margin-top: 10px;
+                background-color: #39FF14; color: #0D1117; font-weight: bold;
+                font-size: 13px; padding: 12px; border-radius: 6px; margin-top: 10px;
             }
-            QPushButton:hover { background-color: #219653; }
+            QPushButton:hover { background-color: #32E010; }
         """)
         start_btn.clicked.connect(self.accept_config)
         layout.addWidget(start_btn)
