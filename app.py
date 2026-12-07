@@ -1,7 +1,7 @@
 import cv2
 import numpy as np
 import sounddevice as sd
-from biometrics import rPPGDetector
+from biometrics import BiometricTracker
 from ai_engine import CulturalRagaEngine
 
 engine = CulturalRagaEngine(sample_rate=22050)
@@ -83,7 +83,7 @@ def run_app():
         return
 
     face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
-    detector = rPPGDetector(buffer_seconds=8, fps=20)
+    detector = BiometricTracker(buffer_size=160, fps=20)
 
     print("[INFO] Live monitoring activated. Press 'Q' on the video window to stop.\n")
 
